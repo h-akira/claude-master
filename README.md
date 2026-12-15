@@ -8,6 +8,7 @@ ClaudeCodeを利用するための設定ファイルを管理するリポジト�
 
 - **MCP設定ファイル**: MCPサーバーの接続設定
 - **CLAUDE.mdサンプル**: ホームディレクトリ用などのコンテキスト定義
+- **AGENTS.mdサンプル**: プロジェクト直下に置く規約の雛形
 - **Agent Skills**: カスタムスキルの拡張
 
 ## 必要なツールのインストール
@@ -47,6 +48,18 @@ cp <claude-master>/CLAUDE_MD/superpowers_PROJECT.md <your-project>/PROJECT.md
 - `basic_CLAUDE.md`: ホームディレクトリ用（`~/.claude/CLAUDE.md`）の基本的なコンテキストテンプレート
 - `superpowers_CLAUDE.md`: superpowers プラグインを使うプロジェクト用の CLAUDE.md テンプレート。`basic_CLAUDE.md` が無い環境（devcontainer など）でも単独で成り立ち、書き換えずにそのまま使える。プロジェクトルートに `CLAUDE.md` としてコピーする
 - `superpowers_PROJECT.md`: `superpowers_CLAUDE.md` と組で使う `PROJECT.md` の雛形。セッションを切り替えても、永続されていないこと（サブプロジェクトと plan の状態・次にやること・持ち越し）が失われないようにする置き場で、AI が編集する前提のため `<...>` と編集の指針のコメントを含む。プロジェクトルートに `PROJECT.md` としてコピーする
+
+## AGENTS.mdの設定
+
+`AGENTS_MD/`配下のサンプルを、各プロジェクトの直下に`AGENTS.md`としてコピーして使います。
+
+```bash
+cp <claude-master>/AGENTS_MD/basic_AGENTS.md <your-project>/AGENTS.md
+```
+
+- `basic_AGENTS.md`: ドキュメントの置き場と責務、変更時の追従、`tmp/`の扱いを定めるプロジェクト用の規約。書き方のルールは`document-policy`スキルにあるので、スキルも一緒に配置する。gitなどの共通規約は含まない
+
+ClaudeCodeは、プロジェクトのディレクトリかその上の階層に`CLAUDE.md`か`CLAUDE.local.md`があると、既定では`AGENTS.md`を読みません（`~/.claude/CLAUDE.md`は影響しません）。既存の`CLAUDE.md`があるプロジェクトでは、内容を`AGENTS.md`に移してから`CLAUDE.md`を削除してください。v2.1.277以降が必要です。
 
 ## MCP設定
 
@@ -92,6 +105,7 @@ cp -R <claude-master>/skills/mermaid-aws-diagram <your-project>/.claude/skills/m
 
 ### 含まれるスキル
 
+- `document-policy`: ドキュメントを置き場ごとの責務に沿って書く・整理するスキル。設計書に経緯や比較を混ぜず、ADR・使い方・開発手順に書き分ける
 - `mermaid-aws-diagram`: Mermaid形式でAWS構成図を生成するスキル
 - `pre-push-secret-scan`: git push前に未公開コミットから機密情報（認証情報、AWSアカウントID、独自ドメイン、メールアドレス等）を検出するスキル
 - `safe-git-commit`: 個別ファイル指定または`git add -u`のみ許可する等、安全なgit staging/commitワークフローを提供するスキル
@@ -105,6 +119,8 @@ ClaudeCodeの利用状況を調べる・作業を補助するスクリプト群�
 ```
 claude-master/
 ├── CLAUDE.md           # このリポジトリ自体の規約
+├── AGENTS_MD/          # AGENTS.mdのサンプル
+│   └── basic_AGENTS.md
 ├── CLAUDE_MD/          # CLAUDE.mdのサンプルと、組で使う雛形
 │   ├── basic_CLAUDE.md
 │   ├── superpowers_CLAUDE.md
@@ -113,6 +129,7 @@ claude-master/
 │   ├── README.md
 │   └── all.mcp.json
 ├── skills/             # Agent Skills
+│   ├── document-policy/
 │   ├── mermaid-aws-diagram/
 │   ├── pre-push-secret-scan/
 │   └── safe-git-commit/
