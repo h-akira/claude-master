@@ -54,10 +54,19 @@ cp <claude-master>/CLAUDE_MD/superpowers_PROJECT.md <your-project>/PROJECT.md
 `AGENTS_MD/`配下のサンプルを、各プロジェクトの直下に`AGENTS.md`としてコピーして使います。
 
 ```bash
+# ドキュメントの規約を含まない場合
 cp <claude-master>/AGENTS_MD/basic_AGENTS.md <your-project>/AGENTS.md
+
+# ドキュメントの規約を含む場合（document-policyスキルも一緒に配置する）
+cp <claude-master>/AGENTS_MD/basic-with-document-policy_AGENTS.md <your-project>/AGENTS.md
+mkdir -p <your-project>/.claude/skills/
+cp -R <claude-master>/skills/document-policy <your-project>/.claude/skills/document-policy
 ```
 
-- `basic_AGENTS.md`: ドキュメントの置き場と責務、変更時の追従、`tmp/`の扱いを定めるプロジェクト用の規約。書き方のルールは`document-policy`スキルにあるので、スキルも一緒に配置する。gitなどの共通規約は含まない
+- `basic_AGENTS.md`: プロジェクト用の基本的な規約。コミュニケーション・コーディング・テスト・git・`tmp/`の扱いを定める
+- `basic-with-document-policy_AGENTS.md`: `basic_AGENTS.md`の内容に、ドキュメントの置き場と責務、変更時の追従、ADRを書く基準を加えたもの。ドキュメントの書き方のルールは`document-policy`スキルにある
+
+共通の部分は2つのファイルで同じ内容なので、直すときは両方を直してください。どちらも先頭に、プロジェクト概要の雛形がコメントで入っています。
 
 ClaudeCodeは、プロジェクトのディレクトリかその上の階層に`CLAUDE.md`か`CLAUDE.local.md`があると、既定では`AGENTS.md`を読みません（`~/.claude/CLAUDE.md`は影響しません）。既存の`CLAUDE.md`があるプロジェクトでは、内容を`AGENTS.md`に移してから`CLAUDE.md`を削除してください。v2.1.277以降が必要です。
 
@@ -120,7 +129,8 @@ ClaudeCodeの利用状況を調べる・作業を補助するスクリプト群�
 claude-master/
 ├── CLAUDE.md           # このリポジトリ自体の規約
 ├── AGENTS_MD/          # AGENTS.mdのサンプル
-│   └── basic_AGENTS.md
+│   ├── basic_AGENTS.md
+│   └── basic-with-document-policy_AGENTS.md
 ├── CLAUDE_MD/          # CLAUDE.mdのサンプルと、組で使う雛形
 │   ├── basic_CLAUDE.md
 │   ├── superpowers_CLAUDE.md
