@@ -34,13 +34,12 @@ def parse_args():
     )
     parser.add_argument("action", choices=["check", "watch", "hook", "off"])
     for prefix, label, two, one, stop in (
-        ("hours", "5時間枠", 60, 80, 90),
+        ("hours", "5時間枠", 70, 80, 90),
         ("week", "週間枠", 90, 93, 96),
     ):
         parser.add_argument(f"--{prefix}-two", type=int, default=two, help=label + "で最大2並列")
         parser.add_argument(f"--{prefix}-one", type=int, default=one, help=label + "で最大1並列")
         parser.add_argument(f"--{prefix}-stop", type=int, default=stop, help=label + "で引き継ぎ開始")
-    parser.add_argument("--hours-review", type=int, default=70, help="5時間枠で2並列時に優先順位を確認")
     args = vars(parser.parse_args())
     action = args.pop("action")
     if action in ("hook", "off") and len(sys.argv) > 2:
@@ -73,7 +72,7 @@ def policy(hours, week, thresholds):
     elif limit == 1:
         advice = "並列上限1。作業を継続。大きな作業に着手する際は、途中で安全に中断できることを確認する。"
     elif limit == 2:
-        advice = "並列上限2。" + ("残作業の優先順位を確認。" if hours >= thresholds["hours_review"] else "実行中の子は継続。")
+        advice = "並列上限2。実行中の子は継続。"
     else:
         advice = "並列上限3。"
     return limit, f"5時間枠 {hours}%・週間枠 {week}% 使用。{advice}"
@@ -103,7 +102,7 @@ def agent_hook(defaults):
         if any(type(value) is not int or not 0 <= value <= 100 for value in (hours, week)):
             raise ValueError("Invalid percentage")
         thresholds = data.get("thresholds", defaults)
-        if not valid_thresholds(thresholds) or thresholds.keys() != defaults.keys():
+        if not valid_thresholds(thresholds) or thresholds.keys() - {"hours_review"} != defaults.keys():
             raise ValueError("Invalid thresholds")
     except FileNotFoundError:
         return 0
