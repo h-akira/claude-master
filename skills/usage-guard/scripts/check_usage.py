@@ -71,7 +71,7 @@ def policy(hours, week, thresholds):
         reason = "・".join(name for name, cap in (("5時間枠", hourly_limit), ("週間枠", weekly_limit)) if cap == 0)
         advice = f"引き継ぎ開始（{reason}）。新規着手・追加の委任を止め、最寄りの安全な区切りで再開手順を残して終了。"
     elif limit == 1:
-        advice = "並列上限1。大きな新規着手を避け、終了準備。"
+        advice = "並列上限1。作業を継続。大きな作業に着手する際は、途中で安全に中断できることを確認する。"
     elif limit == 2:
         advice = "並列上限2。" + ("残作業の優先順位を確認。" if hours >= thresholds["hours_review"] else "実行中の子は継続。")
     else:
