@@ -10,11 +10,14 @@ import sys
 import time
 
 
-def usage():
+WATCH_TIMEOUT = 12 * 60 * 60
+
+
+def usage(timeout):
     result = subprocess.run(
         ["claude", "-p", "/usage", "--no-session-persistence", "--tools", "",
          "--max-budget-usd", "0.01"],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
         check=True,
     )
 
@@ -81,8 +84,8 @@ def policy(hours, week, thresholds):
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "usage-guard" / "usage.json"
 
 
-def refresh(thresholds):
-    hours, week = usage()
+def refresh(thresholds, timeout):
+    hours, week = usage(timeout)
     CACHE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A hook can read the snapshot while watch refreshes it.
     with tempfile.NamedTemporaryFile(dir=CACHE.parent, mode="w", delete=False) as tmp:
@@ -128,17 +131,23 @@ def main():
             print(f"キャッシュ削除失敗: {error}", file=sys.stderr)
             return 1
         return 0
-    watch = action == "watch"
-    while True:
+    # Count overnight system sleep toward the watch lifetime.
+    deadline = time.time() + WATCH_TIMEOUT if action == "watch" else None
+    while deadline is None or (remaining := deadline - time.time()) > 0:
+        timeout = 12 if deadline is None else min(12, remaining)
         try:
-            limit, message = policy(*refresh(thresholds), thresholds)
+            limit, message = policy(*refresh(thresholds, timeout), thresholds)
         except (OSError, ValueError, subprocess.SubprocessError):
+            if deadline is not None and time.time() >= deadline:
+                break
             print("5時間枠または週間枠の取得・保存に失敗。監視状態を確認してください。", file=sys.stderr)
             return 1
-        if not watch or limit == 0:
+        if deadline is None or limit == 0:
             print(message)
             return 0
-        time.sleep(60)
+        time.sleep(max(0, min(60, deadline - time.time())))
+    print("監視時間満了（12時間）。作業を続ける場合は check で利用率を再確認してください。", file=sys.stderr)
+    return 124
 
 
 if __name__ == "__main__":
