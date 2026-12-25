@@ -14,9 +14,11 @@ description: >
 
 ## Overview
 
-Commits that are already on a remote are out of scope — they are public already, and only
-credential rotation helps there. This skill covers exactly the commits that exist locally and on no
-remote, i.e. what the next `git push` would publish.
+By default the scanner checks HEAD history absent from all local remote-tracking refs.
+These refs may be stale. A commit on a private remote may still be new to a public destination.
+For a specific destination, use `--base <remote>/<branch>` with a current tracking ref.
+For a new destination without a shared base, use `--all-history` to scan every commit reachable from HEAD.
+Never infer permission to rewrite history from a scan range.
 
 Two stages: `scripts/scan_unpushed.py` narrows the diff down to candidates by regex, then you judge
 each candidate in context. The script never decides, and a clean scan is not proof of safety.
@@ -30,9 +32,9 @@ cd <repo root>
 python3 <skill dir>/scripts/scan_unpushed.py
 ```
 
-Default range is `HEAD --not --remotes` (everything on no remote). Useful flags:
+Default range is `HEAD --not --remotes`. Useful flags:
 `--repo <path>`, `--base <rev>` to force a range, `--json` for structured output,
-`--allow <host>` to ignore an extra host for this run, `--limit N` per-rule cap (default 20).
+`--allow <host>` to ignore an extra host for this run, `--limit N` positive per-rule cap (default 20).
 Exit codes: `0` no findings, `1` findings, `2` error.
 
 If the report says no remote is configured, every commit is in range — mention that, because the
@@ -48,14 +50,14 @@ git submodule foreach --recursive 'python3 <skill dir>/scripts/scan_unpushed.py 
 ```
 
 `|| true` keeps `foreach` going when a submodule has findings (exit code `1`). Use an absolute path
-for `<skill dir>`, because `foreach` runs the command from inside each submodule. Pass the same
-flags to every run, except `--base`, which names a revision in one repository only.
+for `<skill dir>`, because `foreach` runs the command from inside each submodule. Check every result for errors, since this also hides exit code 2. Choose the base separately for each repository. Use `--all-history` in submodules too when publishing their complete histories.
 
 ### 2. Triage
 
 Read `references/patterns.md` for what each rule means and how to separate real leaks from noise.
-Open the real diff (`git show <sha> -- <path>`) whenever a one-line excerpt is not enough to
-decide.
+Review file changes, merge resolutions, commit messages and author/committer addresses.
+Avoid printing raw messages or diffs containing credentials. Inspect locally with redaction.
+If findings are suppressed, increase `--limit` or report incomplete coverage.
 
 Then look for what the regexes cannot catch — unlabeled high-entropy strings, encoded values,
 internal names, personal data, binary files. Review the diff directly when it is small enough; when
@@ -74,11 +76,11 @@ Report in the language the developer is using. Structure:
    For each: what it is, where (`<short sha> <path>:<line>`), and why it matters.
 3. **Check please**: candidates whose status depends on intent — sample values, third-party
    domains, test fixtures.
-4. **Not reviewed**: binaries, merge commits, anything skipped.
+4. **Not reviewed**: binaries, skipped content, suppressed results or errors.
 5. **Recommendation**: fix, or safe to push.
 
 Keep credential values masked as the script masks them. Print identifiers (account IDs, hostnames)
-in full — the developer cannot judge them otherwise.
+in full only when the scanner exposes them. Never reconstruct redacted values.
 
 Then stop and ask. Do not rewrite anything and do not push.
 

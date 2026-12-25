@@ -36,7 +36,6 @@ SKIP_CONTENT_PATTERNS = [
 ]
 
 LARGE_FILE_BYTES = 1_000_000
-MAX_LINE_LENGTH = 4000
 DEFAULT_PER_RULE_LIMIT = 20
 
 
@@ -61,7 +60,7 @@ class ContentRule:
 
 
 PATH_RULES: list[PathRule] = [
-  PathRule("dotenv", HIGH, r"(?:^|/)\.env(?:\.[^/]*)?$",
+  PathRule("dotenv", HIGH, r"(?:^|/)\.env(?:rc|\.[^/]*)?$",
            "Environment file; usually holds credentials.",
            exceptions=(r"\.env\.(?:example|sample|template|dist|defaults)$",)),
   PathRule("aws-config-dir", HIGH, r"(?:^|/)\.aws/",
@@ -82,9 +81,9 @@ PATH_RULES: list[PathRule] = [
            "File named like a secret store."),
   PathRule("terraform-state", HIGH, r"(?:\.tfstate(?:\.backup)?$|(?:^|/)\.terraform/)",
            "Terraform state contains resource identifiers and sometimes secrets."),
-  PathRule("terraform-vars", MEDIUM, r"\.tfvars$",
+  PathRule("terraform-vars", MEDIUM, r"\.tfvars(?:\.json)?$",
            "Terraform variable file; often holds account-specific values.",
-           exceptions=(r"\.example\.tfvars$", r"\.tfvars\.example$")),
+           exceptions=(r"\.example\.tfvars(?:\.json)?$", r"\.tfvars\.example$")),
   PathRule("serverless-dir", MEDIUM, r"(?:^|/)\.serverless/",
            "Serverless Framework build output."),
   PathRule("tmp-dir", MEDIUM, r"(?:^|/)(?:tmp|temp|\.tmp|\.cache)/",
@@ -121,6 +120,12 @@ CONTENT_RULES: list[ContentRule] = [
   ContentRule("private-key-block", HIGH,
               r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----",
               "Embedded private key."),
+  ContentRule("gitlab-token", HIGH, r"\bglpat-[\w-]{20,}", "GitLab token.", mask=True),
+  ContentRule("discord-webhook", HIGH,
+              r"https://(?:[\w-]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w.-]+",
+              "Discord webhook.", mask=True),
+  ContentRule("bearer-token", HIGH, r"(?i)\bBearer\s+([\w.+/~-]{8,}=*)",
+              "Bearer credential.", group=1, mask=True),
   ContentRule("github-token", HIGH,
               r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b",
               "GitHub token.", mask=True),
@@ -141,11 +146,12 @@ CONTENT_RULES: list[ContentRule] = [
               r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
               "JSON Web Token.", mask=True),
   ContentRule("basic-auth-url", HIGH,
-              r"\b[a-z][a-z0-9+.-]*://[^/\s:@\"']+:[^/\s:@\"']+@[^\s\"']+",
+              r"\b[a-z][a-z0-9+.-]*://[^/\s:@\"']*:[^/\s@\"']+@[^\s\"']+",
               "URL with embedded credentials.", mask=True),
   ContentRule("generic-secret-assignment", HIGH,
               r"(?i)(?:^|[^A-Za-z0-9])[A-Za-z0-9_]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|"
-              r"client[_-]?secret|auth[_-]?key|credential)\w*\s*[:=]\s*[\"']?([^\s\"',;)]{8,})",
+              r"client[_-]?secret|auth[_-]?key|credential)\w*[\"']?\s*[:=]\s*"
+              r"""("(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|[^\s"',;)]{8,})""",
               "Hard-coded secret assignment.", group=1, mask=True),
   ContentRule("aws-arn-account-id", HIGH,
               r"arn:aws[a-z-]*:[^:\s]*:[^:\s]*:(\d{12}):",
@@ -238,14 +244,6 @@ def host_allowed(host: str, hosts: set[str]) -> bool:
   return any(host.endswith("." + entry) for entry in hosts)
 
 
-def mask_value(value: str) -> str:
-  if len(value) <= 8:
-    return value[0] + "*" * (len(value) - 1)
-  if len(value) <= 16:
-    return value[:3] + "*" * 6 + value[-2:]
-  return value[:4] + "*" * 6 + value[-6:]
-
-
 def compile_rules() -> tuple[list[tuple[PathRule, Pattern[str], list[Pattern[str]]]],
                              list[tuple[ContentRule, Pattern[str]]]]:
   path_rules = [
@@ -256,13 +254,19 @@ def compile_rules() -> tuple[list[tuple[PathRule, Pattern[str], list[Pattern[str
   return path_rules, content_rules
 
 
-def resolve_commits(git: Git, base: str | None) -> tuple[str, list[dict[str, str]], list[str]]:
+def resolve_commits(git: Git, base: str | None, all_history: bool) -> tuple[str, list[dict[str, str]], list[str]]:
   notes: list[str] = []
-  if base:
+  if all_history:
+    rev_args = ["HEAD"]
+    label = "HEAD (all history)"
+  elif base:
     rev_args = [f"{base}..HEAD"]
     label = f"{base}..HEAD"
   else:
     remotes = git.run("remote").split()
+    if len(remotes) > 1:
+      notes.append("Multiple remotes: commits on ANY tracking branch are excluded. "
+                   "Use --base <remote>/<branch> to check a specific destination.")
     if not remotes:
       notes.append("No git remote configured: every local commit is treated as unpushed.")
       rev_args = ["HEAD"]
@@ -270,23 +274,14 @@ def resolve_commits(git: Git, base: str | None) -> tuple[str, list[dict[str, str
     else:
       rev_args = ["HEAD", "--not", "--remotes"]
       label = "HEAD --not --remotes"
-  out = git.run("log", "--no-merges", "--date=short",
-                "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%b%x1e", *rev_args)
-  commits: list[dict[str, str]] = []
-  for record in out.split("\x1e"):
-    record = record.strip("\n")
-    if not record.strip():
-      continue
-    parts = record.split("\x1f")
-    if len(parts) < 6:
-      continue
-    commits.append({
-      "sha": parts[0], "short": parts[1], "author": parts[2],
-      "date": parts[3], "subject": parts[4], "body": parts[5].strip(),
-    })
-  merges = git.run("rev-list", "--merges", *rev_args).split()
-  if merges:
-    notes.append(f"{len(merges)} merge commit(s) in range were not content-scanned.")
+  # NUL separates fields even when messages contain control characters.
+  out = git.run("log", "-z", "--no-show-signature", "--date=short",
+                "--format=%H%x00%h%x00%P%x00%ae%x00%ce%x00%ad%x00%B", *rev_args)
+  fields = out.split("\0")
+  keys = ("sha", "short", "parents", "author", "committer", "date", "message")
+  commits = []
+  for i in range(0, len(fields) - 1, len(keys)):
+    commits.append(dict(zip(keys, fields[i:i + len(keys)])))
   return label, commits, notes
 
 
@@ -296,11 +291,14 @@ def iter_added_lines(patch: str) -> Iterator[tuple[str, int, str]]:
   line_no = 0
   hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
   for line in patch.splitlines():
-    if line.startswith("+++ "):
+    if line.startswith("diff --git "):
+      path = ""
+      continue
+    if not path and line.startswith("+++ "):
       target = line[4:].strip()
       path = "" if target == "/dev/null" else target[2:] if target.startswith("b/") else target
       continue
-    if line.startswith("--- ") or line.startswith("diff --git "):
+    if line.startswith("--- "):
       continue
     match = hunk_re.match(line)
     if match:
@@ -324,20 +322,20 @@ def scan_text(
   placeholders: list[str],
 ) -> Iterator[tuple[ContentRule, str]]:
   """Yield (rule, matched_value) for a single line of text."""
-  if len(text) > MAX_LINE_LENGTH:
-    text = text[:MAX_LINE_LENGTH]
   for rule, regex in content_rules:
     for match in regex.finditer(text):
       value = match.group(rule.group) if rule.group else match.group(0)
       if not value:
         continue
       if rule.name == "generic-secret-assignment":
+        quoted = value.startswith(('"', "'"))
+        if quoted:
+          value = value[1:-1]
         low = value.lower()
         if any(token in low for token in placeholders):
           continue
         if re.fullmatch(r"[\W_]+", value):
           continue
-        quoted = text[match.start(1) - 1:match.start(1)] in ("'", '"')
         if not quoted and "(" in value:
           continue  # e.g. "apiKeys = ApiKeyStore(store, ...)": a call, not a literal
       if rule.name in ("managed-host", "email-address", "aws-resource-host"):
@@ -362,12 +360,10 @@ def scan_text(
       yield rule, value
 
 
-def build_excerpt(text: str, value: str, mask: bool) -> str:
-  shown = mask_value(value) if mask else value
-  line = text.replace(value, shown) if mask else text
-  line = line.strip()
+def build_excerpt(text: str, value: str) -> str:
+  line = text.strip()
   if len(line) > 200:
-    idx = line.find(shown)
+    idx = line.find(value)
     start = max(0, idx - 60)
     line = ("…" if start else "") + line[start:start + 200] + "…"
   return line
@@ -379,30 +375,18 @@ def scan(
   extra_hosts: Iterable[str],
   allowlist_path: str,
   per_rule_limit: int,
+  all_history: bool = False,
 ) -> ScanResult:
   hosts, placeholders = load_allowlist(allowlist_path)
   hosts.update(h.lower() for h in extra_hosts)
   path_rules, content_rules = compile_rules()
   skip_res = [re.compile(p) for p in SKIP_CONTENT_PATTERNS]
 
-  label, commits, notes = resolve_commits(git, base)
-  result = ScanResult(base=label, commits=commits, notes=notes)
+  label, commits, notes = resolve_commits(git, base, all_history)
+  result = ScanResult(base=label, notes=notes)
   counts: dict[str, int] = {}
 
-  seen_values: set[tuple[str, str, int, str]] = set()
-  seen_lines: set[tuple[str, str, str, int]] = set()
-
-  def add(finding: Finding, collapse: bool = False) -> None:
-    key = (finding.commit, finding.path, finding.line or 0, finding.value)
-    if key in seen_values:
-      return
-    seen_values.add(key)
-    if collapse:
-      # One finding per rule per line: several hosts on one line share an excerpt.
-      line_key = (finding.rule, finding.commit, finding.path, finding.line or 0)
-      if line_key in seen_lines:
-        return
-      seen_lines.add(line_key)
+  def add(finding: Finding) -> None:
     seen = counts.get(finding.rule, 0)
     counts[finding.rule] = seen + 1
     if seen < per_rule_limit:
@@ -410,27 +394,62 @@ def scan(
     else:
       result.suppressed[finding.rule] = counts[finding.rule] - per_rule_limit
 
+  def matches(text: str) -> list[tuple[ContentRule, str]]:
+    return list(scan_text(text, content_rules, hosts, placeholders))
+
+  def safe_label(text: str) -> str:
+    return "[redacted]" if any(rule.mask for rule, _ in matches(text)) else text
+
   for commit in commits:
-    sha, short, subject = commit["sha"], commit["short"], commit["subject"]
+    sha, short = commit["sha"], commit["short"]
+    message = commit["message"].splitlines()
+    subject = safe_label(message[0]) if message else ""
+    result.commits.append(dict(sha=sha, short=short, date=commit["date"], subject=subject))
 
-    # 1. commit message
-    message = f"{subject}\n{commit['body']}"
-    for line in message.splitlines():
-      for rule, value in scan_text(line, content_rules, hosts, placeholders):
+    def inspect(text: str, path: str, line: int | None) -> None:
+      hits = matches(text)
+      sensitive = any(rule.mask for rule, _ in hits)
+      seen = set()
+      for rule, value in hits:
+        if (rule.name, value) in seen:
+          continue
+        seen.add((rule.name, value))
+        # A second rule may match part of a credential (e.g. an email in a URL).
+        # Never include raw context or nested identifiers from a sensitive line.
+        shown = "[redacted]" if sensitive else value
+        excerpt = shown if sensitive else build_excerpt(text, value)
         add(Finding(rule.severity, rule.name, rule.reason, short, subject,
-                    "<commit message>", None, value,
-                    build_excerpt(line, value, rule.mask)), collapse=not rule.mask)
+                    path, line, shown, excerpt))
 
-    # 2. touched paths
-    name_status = git.run("diff-tree", "--no-commit-id", "-r", "--name-status", "--root", sha)
+    for number, line in enumerate(message, 1):
+      inspect(line, "<commit message>", number)
+    for role in ("author", "committer"):
+      inspect(commit[role], f"<{role}>", None)
+
+    # Root commits compare against the empty tree. Merges include manual resolutions.
+    parents = commit["parents"].split()
+    revisions = [parents[0], sha] if parents else ["--root", sha]
+    # Combined diff lists only files differing from every parent. For those
+    # files use ordinary first-parent hunks to keep accurate new line numbers.
+    merge_paths = None
+    if len(parents) > 1:
+      merge_paths = set(git.run("diff-tree", "-c", "-r", "--no-commit-id",
+                                "--name-only", sha).splitlines())
+    labels = {}
+    name_status = git.run("diff-tree", "--no-commit-id", "-r", "--name-status", *revisions)
     added_paths: list[str] = []
     for row in name_status.splitlines():
       parts = row.split("\t")
       if len(parts) < 2:
         continue
       status, path = parts[0], parts[-1]
+      if merge_paths is not None and path not in merge_paths:
+        continue
       if status.startswith("D"):
         continue
+      labels[path] = safe_label(path)
+      if labels[path] != path:
+        inspect(path, labels[path], None)
       if status.startswith("A"):
         added_paths.append(path)
       for rule, regex, exceptions in path_rules:
@@ -439,7 +458,7 @@ def scan(
         if any(exc.search(path) for exc in exceptions):
           continue
         add(Finding(rule.severity, f"path:{rule.name}", rule.reason, short, subject,
-                    path, None, path, f"{status}\t{path}"))
+                    labels[path], None, labels[path], f"{status}\t{labels[path]}"))
 
     # 3. oversized additions
     for path in added_paths[:200]:
@@ -450,18 +469,17 @@ def scan(
       if size >= LARGE_FILE_BYTES:
         add(Finding(MEDIUM, "path:large-file",
                     "Large file added; check whether it is a build artifact or data dump.",
-                    short, subject, path, None, str(size), f"{size / 1_048_576:.1f} MiB"))
+                    short, subject, labels[path], None, str(size), f"{size / 1_048_576:.1f} MiB"))
 
     # 4. added content
     patch = git.run("diff-tree", "--no-commit-id", "-r", "-p", "--unified=0",
-                    "--no-color", "--root", sha)
+                    "--no-color", *revisions)
     for path, line_no, text in iter_added_lines(patch):
+      if merge_paths is not None and path not in merge_paths:
+        continue
       if should_skip_content(path, skip_res):
         continue
-      for rule, value in scan_text(text, content_rules, hosts, placeholders):
-        add(Finding(rule.severity, rule.name, rule.reason, short, subject,
-                    path, line_no, value, build_excerpt(text, value, rule.mask)),
-            collapse=not rule.mask)
+      inspect(text, labels[path] if path in labels else safe_label(path), line_no)
 
   if result.findings and not os.path.exists(os.path.join(git.repo, ".gitignore")):
     result.notes.append("Repository root has no .gitignore.")
@@ -518,7 +536,9 @@ def render(result: ScanResult) -> str:
 def main(argv: list[str]) -> int:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--repo", default=".", help="repository path (default: cwd)")
-  parser.add_argument("--base", help="explicit base revision; default is 'not on any remote'")
+  scope = parser.add_mutually_exclusive_group()
+  scope.add_argument("--all-history", action="store_true", help="scan every commit reachable from HEAD")
+  scope.add_argument("--base", help="explicit base revision; default is 'not on any remote'")
   parser.add_argument("--allow", action="append", default=[],
                       help="extra host suffix to ignore (repeatable, this run only)")
   parser.add_argument("--allowlist", default=DEFAULT_ALLOWLIST, help="path to allowlist file")
@@ -526,6 +546,8 @@ def main(argv: list[str]) -> int:
                       help=f"max findings shown per rule (default: {DEFAULT_PER_RULE_LIMIT})")
   parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
   args = parser.parse_args(argv)
+  if args.limit < 1:
+    parser.error("--limit must be positive")
 
   try:
     repo_root = subprocess.run(
@@ -536,7 +558,7 @@ def main(argv: list[str]) -> int:
       print(f"error: not a git repository: {args.repo}", file=sys.stderr)
       return 2
     git = Git(repo_root.stdout.strip())
-    result = scan(git, args.base, args.allow, args.allowlist, args.limit)
+    result = scan(git, args.base, args.allow, args.allowlist, args.limit, args.all_history)
   except RuntimeError as exc:
     print(f"error: {exc}", file=sys.stderr)
     return 2

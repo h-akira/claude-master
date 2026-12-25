@@ -15,23 +15,34 @@ here only because every target commit is unpushed: nobody else has these SHAs.
 
 ## Before touching history
 
-Run all of these and stop if any fails:
+Check the output, not just the exit codes. Require a clean worktree and index, no operation
+in progress, and current remote-tracking refs. Confirm every affected commit is unpublished.
+A destination-specific scan can include commits already shared elsewhere.
 
 ```bash
-git status --short                      # working tree must be clean (stash otherwise)
-git worktree list                       # other worktrees on this branch complicate rebases
-git rev-list HEAD --not --remotes       # every target SHA must appear here
-git branch backup/pre-secret-scan       # cheap undo point
+git status --short
+git worktree list
+git rev-list HEAD --not --remotes
+git rev-list --merges HEAD --not --remotes
 ```
 
-Determine the base commit the rewrite starts from — the parent of the oldest unpushed commit:
+Stop if the unpublished range is empty. If it includes merges, do not apply the linear recipes
+below. Plan a separate topology-preserving rewrite with the developer and verify each merge
+resolution. Ordinary rebase can flatten merges and discard manual resolutions.
+
+For linear history, identify the oldest unpublished commit and verify its parent. Compare
+`git rev-list "$BASE"..HEAD` with the unpublished set before proceeding. If there is no parent,
+use `--root` instead of `"$BASE"` in rebase commands and omit the base in log commands.
 
 ```bash
-BASE=$(git rev-list HEAD --not --remotes | tail -1)^
+OLDEST=$(git rev-list --reverse HEAD --not --remotes | head -1)
+BASE=$(git rev-parse --verify "$OLDEST^")
+git branch backup/pre-secret-scan
 ```
 
-If the branch has no remote counterpart yet, `BASE` may not exist (the oldest unpushed commit is
-the root commit). In that case use `--root` in place of `$BASE` for `git rebase`.
+Handle a root commit explicitly. Stop on other errors or an existing backup name.
+The backup contains the original secrets. Keep it local and avoid pushing all branches or
+mirroring the repository. Confirm the rewrite commands with the developer before running them.
 
 ## If the value was ever pushed
 
@@ -67,22 +78,19 @@ deleted.
 
 ## Recipe B: strip a path from every unpushed commit
 
-Non-interactive, and verified to preserve the working-tree copies. List every offending path in a
-single `git rm`:
+Copy any local files to a secure location outside the repository before rebasing.
+Check out the rewritten commits in a clean, disposable worktree if local copies may interfere.
+Substitute only the confirmed paths. Update the tracked ignore file **after** rebase succeeds.
 
 ```bash
-printf '.env\nnode_modules/\ntmp/\n.aws/\n' >> .gitignore
-git rebase "$BASE" --exec 'git rm -r --cached --ignore-unmatch -q .env node_modules .aws tmp && git commit --amend --no-edit --allow-empty -q'
+git rebase "$BASE" --exec 'git rm -r --cached --ignore-unmatch -q -- .env && git commit --amend --no-edit --allow-empty -q'
+printf '\n.env\n' >> .gitignore
 git add .gitignore && git commit -m "chore: ignore local environment files"
 ```
 
-`--ignore-unmatch` keeps the exec from failing on commits that never touched the path;
-`--allow-empty` keeps the rebase from halting when a commit contained nothing else. To drop the
-commits that ended up empty:
-
-```bash
-git rebase -f --no-keep-empty "$BASE"
-```
+Later changes to the same path can conflict with its removal. Stop on a conflict, inspect the
+state, and resolve only the approved paths or abort. Verify ignored local copies against the
+secure copy before cleanup. Do not assume the rebase preserved them.
 
 ## Recipe C: redact content across unpushed commits
 
@@ -139,24 +147,23 @@ git rebase -i "$BASE"
 
 ## Verify
 
+Re-run the scanner with the original scope, using its absolute path. Review findings and
+suppressed results. Check the new commit sequence without printing raw subjects.
+
 ```bash
-python3 scripts/scan_unpushed.py            # findings must be gone or explained
-git log --oneline "$BASE"..HEAD             # commits still make sense
-git range-diff "$BASE"..backup/pre-secret-scan "$BASE"..HEAD   # what the rewrite changed
-git log -S'<the removed value>' --all       # value gone from every ref, including the backup
+git log --format=%h "$BASE"..HEAD
+git diff --stat backup/pre-secret-scan HEAD
 ```
 
-The last check matters: `backup/pre-secret-scan` still holds the secret. Delete it once the
-developer confirms the result, and mention that the value also survives in the reflog until it
-expires (`git reflog expire --expire=now --all && git gc --prune=now` clears it, only run on the
-developer's explicit request).
+For root rewrites use `HEAD` alone in the log. Verify intermediate changes and messages locally
+with redaction. Never pass a credential as a command argument or paste raw patches into chat.
+The backup intentionally retains the old history. After the developer confirms the result,
+ask before deleting that branch. Reflogs and other refs may still retain the original data.
 
 Do not push. Report the result and let the developer push.
 
 ## Recovery
 
-```bash
-git rebase --abort                       # mid-rebase
-git reset --hard backup/pre-secret-scan  # after a completed rewrite
-git reflog                               # if the backup branch was not created
-```
+Use `git rebase --abort` during rebase. After a completed rewrite, preserve any new work,
+check the branch and worktree, and obtain explicit approval for a recovery plan using the
+backup. Never discard local changes automatically.

@@ -24,7 +24,7 @@ Reported as `path:<name>`. Triggered by the path of any file added or modified b
 
 | Rule | Severity | What it catches |
 | --- | --- | --- |
-| `dotenv` | high | `.env`, `.env.production` (`.env.example` / `.sample` / `.template` / `.dist` are exempt) |
+| `dotenv` | high | `.envrc`, `.env`, `.env.production` (`.env.example` / `.sample` / `.template` / `.dist` are exempt) |
 | `aws-config-dir` | high | anything under `.aws/` |
 | `credential-file` | high | `credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials` |
 | `docker-config` | high | `.docker/config.json` |
@@ -33,7 +33,7 @@ Reported as `path:<name>`. Triggered by the path of any file added or modified b
 | `terraform-state` | high | `*.tfstate`, `.terraform/` |
 | `shell-history` | high | `.bash_history`, `.zsh_history` |
 | `sam-build-dir` | medium | `.aws-sam/` |
-| `terraform-vars` | medium | `*.tfvars` (`*.example.tfvars`, `*.tfvars.example` exempt) |
+| `terraform-vars` | medium | `*.tfvars.json`, `*.tfvars` (`*.example.tfvars`, `*.tfvars.example` exempt) |
 | `serverless-dir` | medium | `.serverless/` |
 | `tmp-dir` | medium | `tmp/`, `temp/`, `.tmp/`, `.cache/` |
 | `node-modules` | medium | `node_modules/` |
@@ -51,9 +51,12 @@ history *and* add the pattern to `.gitignore`, otherwise it comes back on the ne
 
 ## Content rules
 
-Applied to added (`+`) diff lines and to commit messages. Values of credential-like rules are
-masked in the report (`AKIA******XAMPLE`); identifier-like rules print the value because judging
-it requires seeing it.
+Applied to added lines, numbered message lines and author/committer email addresses.
+For merges, check paths differing from every parent, comparing their contents to the first
+parent. A modified file can repeat some incoming lines. Group these in the report.
+JSON omits raw message bodies and author names. Sensitive subjects and paths are redacted.
+Both output formats replace credential values and all excerpts and identifiers on the same
+line with `[redacted]`. Other identifier values remain visible for triage.
 
 | Rule | Severity | What it catches |
 | --- | --- | --- |
@@ -65,9 +68,10 @@ it requires seeing it.
 | `google-api-key` | high | `AIza…` |
 | `openai-anthropic-key` | high | `sk-`, `sk-ant-`, `sk-proj-` |
 | `stripe-key`, `npm-token`, `pypi-token` | high | vendor-prefixed tokens |
+| `gitlab-token`, `discord-webhook`, `bearer-token` | GitLab access tokens, Discord webhook URLs and Bearer credentials |
 | `jwt` | high | `eyJ….eyJ….…` |
-| `basic-auth-url` | high | a URL carrying `user:password` in its authority part |
-| `generic-secret-assignment` | high | `password`/`secret`/`token`/`api_key`/`client_secret` = literal (>= 8 chars) |
+| `basic-auth-url` | high | a URL (including a database URI) carrying `user:password` in its authority part |
+| `generic-secret-assignment` | high | `password`/`secret`/`token`/`api_key`/`client_secret` = literal (>= 8 chars), including quoted JSON keys |
 | `aws-arn-account-id` | high | 12-digit account ID inside an ARN |
 | `aws-account-id` | high | any bare 12-digit run (bucket names often embed one) |
 | `aws-resource-host` | high | `*.amazonaws.com`, `*.cloudfront.net`, `*.awsapps.com`, `*.amplifyapp.com`, `*.elasticbeanstalk.com` |
@@ -87,8 +91,7 @@ Content scanning is skipped entirely for lockfiles, `*.min.js`, `*.map`, and pat
 
 ## Triage guidance
 
-Work rule by rule and decide leak / not-leak with the surrounding code in view. Use
-`git show <sha> -- <path>` when the one-line excerpt is not enough.
+Work rule by rule and decide leak / not-leak with the surrounding code in view. Inspect locally with redaction if the excerpt is insufficient.
 
 - **Vendor-prefixed tokens, key blocks, ARNs**: essentially always real. Escalate, and treat the
   credential as compromised if it is live (see `remediation.md`).
@@ -102,8 +105,8 @@ Work rule by rule and decide leak / not-leak with the surrounding code in view. 
   author?"*. API Gateway IDs, CloudFront distributions, and custom domains in config files are
   leaks. Third-party service hosts appearing in dependency documentation are not. When the same
   domain appears repeatedly across the diff, report it once with a count rather than line by line.
-- **`email-address`**: personal or corporate addresses in code and configs are leaks. The author's
-  own commit-author address is not scanned (it is already in the pushed history).
+- **`email-address`**: personal or corporate addresses in code and configs are leaks. Check whether the author and
+  committer intend to publish their addresses. Allowlisted hosts are excluded.
 - **`global-ip`**: bastion / server addresses are leaks; public DNS resolver addresses and
   documentation ranges usually are not.
 - **`local-user-path`**: low value on its own, but it reveals the developer's account name and
@@ -119,15 +122,14 @@ when it is not:
 - Sensitive prose: internal project code names, customer names, unannounced product plans,
   personal data in fixtures or screenshots.
 - Binary content: images, PDFs, `.zip`, database files. Only their paths and sizes are checked.
-- Merge commits are not content-scanned (the report says so when the range contains any).
+- Merge files identical to any parent rely on that parent being scanned when in range.
 - Files removed by a later commit are still scanned, because they remain in the history that would
   be pushed — this is intentional, not a false positive.
 
 ## Scanning this skill itself
 
 A commit that adds or edits this skill trips its own rules: the tables below name `amazonaws.com`
-and friends, and `remediation.md` contains example patterns. Those hits are expected. Confirm the
-path is inside the skill directory, then dismiss them.
+and friends, and `remediation.md` contains example patterns. Those hits are expected. Verify each hit is actually a rule or synthetic fixture before dismissing it.
 
 ## Tuning the allowlist
 

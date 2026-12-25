@@ -116,7 +116,7 @@ cp -R <claude-master>/skills/mermaid-aws-diagram <your-project>/.claude/skills/m
 
 - `document-policy`: ドキュメントを置き場ごとの責務に沿って書く・整理するスキル。設計書に経緯や比較を混ぜず、ADR・使い方・開発手順に書き分ける
 - `mermaid-aws-diagram`: Mermaid形式でAWS構成図を生成するスキル
-- `pre-push-secret-scan`: git push前に未公開コミットから機密情報（認証情報、AWSアカウントID、独自ドメイン、メールアドレス等）を検出するスキル
+- `pre-push-secret-scan`: git push前に未公開コミットの差分、マージ時の変更、メッセージ、作成者・コミッターのメールアドレスを検査するスキル。複数リモートでは `--base public/main` のように公開先の比較基準を指定できます。初回公開時は `--all-history` でHEADから辿れる全履歴を検査できます。回帰テストは `python3 -B -m unittest discover -s skills/pre-push-secret-scan/tests` で実行できます。
 - `safe-git-commit`: 個別ファイル指定または`git add -u`のみ許可する等、安全なgit staging/commitワークフローを提供するスキル
 - **[usage-guard](skills/usage-guard/SKILL.md)**（Claude Code専用、Python 3.8以上、macOS/Linux）を対象プロジェクトの `.claude/skills/usage-guard/` に配置し、`/usage-guard リファクタリングして` または「5時間制限前に止めて」と依頼します。`/usage-guard off` は`watch` を止めてキャッシュを削除します。
   - ローカル対話セッションで、ログイン済みの `claude -p "/usage"` の英語出力（Claude Code 2.1.354 で確認）を開始時と以降60秒ごとに確認します。取得できない場合は作業を保留します。既定では5時間枠が90%以上、または週間枠（全モデル）が96%以上でバックグラウンド監視が正常終了し、親に新規着手を止め、進行中の作業を最寄りの安全な区切りで終えるよう促します。中断やセッション切り替えを指示すると、残作業があっても指定した区切りで Claude が `TaskStop` を使って `watch` を止めます。依頼完了時や、返答待ちで作業を進められないときも `watch` を止めます。停止し忘れに備え、監視は1回につき最長12時間です。時間満了後も作業中の場合や、同じ会話で次の作業を始める前に、同じ閾値で利用率を再確認して監視を再開します。取得時刻、両枠の使用率、適用中の閾値を `~/.cache/usage-guard/usage.json` に保存し、単一セッションでの利用を想定しています。通知の処理までに時間がかかる場合があります。
